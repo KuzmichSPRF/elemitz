@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Retro Spider Web</title>
+    <!-- Подключаем Telegram WebApp API -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <!-- Ретро-шрифт для 8-bit стиля -->
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #111;
+            overflow: hidden;
+            font-family: 'Press Start 2P', cursive;
+            color: #fff;
+            user-select: none;
+        }
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Пропускаем клики к Canvas */
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+        #scoreBoard {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 16px;
+            color: #ffcc00;
+            text-shadow: 2px 2px #000;
+        }
+        .hidden { display: none !important; }
+        .game-over-panel {
+            background: rgba(0, 0, 0, 0.85);
+            padding: 20px;
+            border: 4px solid #ff0044;
+            border-radius: 10px;
+            pointer-events: auto; /* Включаем клики для кнопок */
+            box-shadow: 0 0 15px #ff0044;
+        }
+        button {
+            font-family: 'Press Start 2P', cursive;
+            background: #ffcc00;
+            border: 4px solid #fff;
+            padding: 15px;
+            margin-top: 20px;
+            cursor: pointer;
+            font-size: 12px;
+            width: 100%;
+        }
+        button:active { background: #e6b800; }
+        .stars-btn { background: #2aabf1; color: white; border-color: #fff; }
+    </style>
+</head>
+<body>
+
+    <div id="scoreBoard">SCORE: <span id="scoreVal">0</span></div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="gameOverUI" class="ui-layer hidden">
+        <div class="game-over-panel">
+            <h2 style="color: #ff0044;">GAME OVER</h2>
+            <p>Score: <span id="finalScore">0</span></p>
+            <!-- Кнопка для Telegram Stars -->
+            <button class="stars-btn" onclick="buyExtraLife()">+1 Life (1 ⭐️)</button>
+            <button onclick="restartGame()">Restart</button>
+        </div>
+    </div>
+
+    <script>
+        // Инициализация Telegram WebApp
+        const tg = window.Telegram.WebApp;
+        tg.expand(); // Разворачиваем на весь экран
+        tg.ready();
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreValUI = document.getElementById('scoreVal');
+        const gameOverUI = document.getElementById('gameOverUI');
+        const finalScoreUI = document.getElementById('finalScore');
+
+        // Настройка размеров Canvas
+        let width = window.innerWidth;
+        let height = window.innerHeight;
+        canvas.width = width;
+        canvas.height = height;
+
+        // Игровые переменные
+        let isGameOver = false;
+        let score = 0;
+        let gameSpeed = 5;
+        let frameCount = 0;
+        
+        // Линия паутины (центр экрана)
+        const centerX = width / 2;
+        const laneOffset = 60; // Расстояние от центра для позиций
+
+        // Паучок (игрок)
+        const spider = {
+            lane: -1, // -1 (слева) или 1 (справа)
+            y: height - 120,
+            width: 30,
+            height: 30,
+            switchLane: function() {
+                this.lane *= -1; // Переключаем сторону
+                // Легкая вибрация при клике (если поддерживается устройством)
+                tg.HapticFeedback.impactOccurred('light');
+            }
+        };
+
+        let entities = []; // Препятствия и фишки
+
+        // Управление: клик/тап по экрану
+        window.addEventListener('pointerdown', (e) => {
+            // Игнорируем клики по UI Game Over
+            if (!isGameOver) spider.switchLane();
+        });
+
+        function spawnEntity() {
+            // Случайная сторона: -1 или 1
+            const side = Math.random() < 0.5 ? -1 : 1;
+            // 70% шанс на препятствие, 30% на фишку
+            const type = Math.random() < 0.7 ? 'obstacle' : 'coin'; 
+            
+            entities.push({
+                type: type,
+                lane: side,
+                y: -50,
+                width: 40,
+                height: 40
+            });
+        }
+
+        function update() {
+            if (isGameOver) return;
+
+            frameCount++;
+            if (frameCount % 60 === 0) { // Спавн каждые ~60 кадров
+                spawnEntity();
+                gameSpeed += 0.05; // Постепенно увеличиваем сложность
+            }
+
+            for (let i = entities.length - 1; i >= 0; i--) {
+                let ent = entities[i];
+                ent.y += gameSpeed;
+
+                // Проверка столкновений
+                let entX = centerX + (ent.lane * laneOffset) - (ent.width / 2);
+                let spX = centerX + (spider.lane * laneOffset) - (spider.width / 2);
+
+                if (
+                    spX < entX + ent.width &&
+                    spX + spider.width > entX &&
+                    spider.y < ent.y + ent.height &&
+                    spider.y + spider.height > ent.y
+                ) {
+                    if (ent.type === 'obstacle') {
+                        triggerGameOver();
+                    } else if (ent.type === 'coin') {
+                        score += 10;
+                        scoreValUI.innerText = score;
+                        entities.splice(i, 1); // Удаляем собранную фишку
+                        tg.HapticFeedback.notificationOccurred('success');
+                    }
+                }
+
+                // Удаляем объекты, ушедшие за экран
+                if (ent && ent.y > height) {
+                    entities.splice(i, 1);
+                }
+            }
+        }
+
+        function draw() {
+            // Очистка экрана
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, width, height);
+
+            // Рисуем паутину (центральная линия)
+            ctx.strokeStyle = '#555';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 15]);
+            ctx.beginPath();
+            ctx.moveTo(centerX, 0);
+            ctx.lineTo(centerX, height);
+            ctx.stroke();
+            ctx.setLineDash([]); // Сбрасываем пунктир
+
+            // Рисуем сущности
+            entities.forEach(ent => {
+                let x = centerX + (ent.lane * laneOffset) - (ent.width / 2);
+                if (ent.type === 'obstacle') {
+                    // Блок "Роскомнадзор" (красный неоновый щит)
+                    ctx.fillStyle = '#ff0044';
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#ff0044';
+                    ctx.fillRect(x, ent.y, ent.width, ent.height);
+                    ctx.fillStyle = '#fff';
+                    ctx.shadowBlur = 0;
+                    ctx.font = '10px "Press Start 2P"';
+                    ctx.fillText('RKN', x + 2, ent.y + 25);
+                } else {
+                    // Фишка (желтая)
+                    ctx.fillStyle = '#ffcc00';
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#ffcc00';
+                    ctx.beginPath();
+                    ctx.arc(x + ent.width/2, ent.y + ent.height/2, ent.width/2, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                }
+            });
+
+            // Рисуем паучка (игрока)
+            let spX = centerX + (spider.lane * laneOffset) - (spider.width / 2);
+            ctx.fillStyle = '#00ffcc'; // Неоновый цвет для паучка
+            ctx.fillRect(spX, spider.y, spider.width, spider.height);
+            // Пиксельные "глазки"
+            ctx.fillStyle = '#000';
+            ctx.fillRect(spX + 5, spider.y + 5, 5, 5);
+            ctx.fillRect(spX + 20, spider.y + 5, 5, 5);
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            if (!isGameOver) {
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function triggerGameOver() {
+            isGameOver = true;
+            tg.HapticFeedback.notificationOccurred('error');
+            gameOverUI.classList.remove('hidden');
+            finalScoreUI.innerText = score;
+            
+            // Здесь отправляем результат на бэкенд для таблицы лидеров
+            // fetch('/api/save_score', { method: 'POST', body: JSON.stringify({ userId: tg.initDataUnsafe.user.id, score: score }) });
+        }
+
+        function restartGame() {
+            entities = [];
+            score = 0;
+            gameSpeed = 5;
+            scoreValUI.innerText = score;
+            isGameOver = false;
+            gameOverUI.classList.add('hidden');
+            gameLoop();
+        }
+
+        function buyExtraLife() {
+            // Запрашиваем у нашего бэкенда ссылку на инвойс для Telegram Stars
+            // В реальном проекте: fetch('/api/get_invoice_link').then(res => res.json()).then(data => { ... })
+            
+            // Заглушка: если ссылка получена
+            const mockInvoiceLink = "https://t.me/$INVOICE_LINK_FROM_BOT"; 
+            
+            // Открываем окно оплаты нативно в Telegram
+            tg.openInvoice(mockInvoiceLink, (status) => {
+                if (status === 'paid') {
+                    // Возрождение!
+                    entities = []; // Очищаем экран
+                    isGameOver = false;
+                    gameOverUI.classList.add('hidden');
+                    gameLoop();
+                } else if (status === 'failed' || status === 'cancelled') {
+                    tg.showAlert("Оплата отменена или произошла ошибка.");
+                }
+            });
+        }
+
+        // Запуск
+        gameLoop();
+    </script>
+</body>
+</html>
